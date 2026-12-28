@@ -1,0 +1,74 @@
+namespace expac
+
+/// One installed package: the three fields of `expac -Q '%n %v %m'`.
+@derive(std.Eq, std.Show, std.Json)
+pub struct Package {
+    pub name: str,
+    pub version: str,
+    /// Installed size in bytes.
+    pub size: u64,
+}
+
+/// Why a `desc` record can't be used.
+@derive(std.Eq, std.Show)
+pub struct BadRecord {
+    pub reason: str,
+}
+
+/// Reads a pacman `desc` record: `%FIELD%` lines, each followed by its values and a blank line.
+/// A missing `%SIZE%` is 0, because pacman leaves it out for packages without files of their own.
+pub fn parse_desc(data: [u8]) -> Package fails { BadRecord } {
+    let name: Option<str> = .None
+    let version: Option<str> = .None
+    let size: Option<str> = .None
+    let at: u64 = 0
+    while at < data.len() {
+        let header = next_line(data, mut at)
+        if header == b"%NAME%" {
+            set_once(mut name, "%NAME%", next_line(data, mut at))?
+        } else if header == b"%VERSION%" {
+            set_once(mut version, "%VERSION%", next_line(data, mut at))?
+        } else if header == b"%SIZE%" {
+            set_once(mut size, "%SIZE%", next_line(data, mut at))?
+        } else {
+            // Another field: its values may look like headers, so skip to the blank line.
+            let line = header
+            while line.len() > 0 {
+                line = next_line(data, mut at)
+            }
+        }
+    }
+    let .Some(found_name) = name else { fail BadRecord { reason: "missing %NAME%" } }
+    let .Some(found_version) = version else { fail BadRecord { reason: "missing %VERSION%" } }
+    let bytes = match size {
+        .Some(text) => parse_size(text)?,
+        .None => 0,
+    }
+    Package { name: found_name, version: found_version, size: bytes }
+}
+
+/// The next line without its newline, moving `at` past it; empty at the end of `data`.
+priv fn next_line(data: [u8], mut at: u64) -> [u8] {
+    let start = at
+    let end = std.bytes.find_byte(data, start, data.len(), '\n')
+    at = std.num.min(end + 1, data.len())
+    data[start..end]
+}
+
+priv fn set_once(mut slot: Option<str>, field: str, value: [u8]) fails { BadRecord } {
+    if slot.is_some() { fail BadRecord { reason: "repeated $field" } }
+    if value.len() == 0 { fail BadRecord { reason: "empty $field" } }
+    let text = try { std.text.from_utf8_slice(value)? } catch {
+        std.Malformed { .. } => fail BadRecord { reason: "$field is not UTF-8" },
+    }
+    slot = .Some(text)
+}
+
+/// A byte count as pacman writes it: digits only, up to the largest signed 64-bit `off_t`.
+priv fn parse_size(text: str) -> u64 fails { BadRecord } {
+    // The parser also takes a sign, which is never valid here.
+    let signed = text.starts_with("-") || text.starts_with("+")
+    let size: i64 = if signed { -1 } else { std.num.parse_i64(text) ?? -1 }
+    if size < 0 { fail BadRecord { reason: "invalid %SIZE% '$text'" } }
+    size.to_u64()
+}

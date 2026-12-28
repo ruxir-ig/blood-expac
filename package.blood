@@ -1,0 +1,5 @@
+Package {
+    name: "blood-expac"
+    entry: "expac.main"
+    caps: [.Fs, .Env, .Stdio]
+}

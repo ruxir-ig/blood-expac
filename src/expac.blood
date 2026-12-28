@@ -1,0 +1,114 @@
+namespace expac
+
+/// List installed Arch packages as "name version size", read straight from pacman's local database.
+@derive(cli.Command)
+struct Args {
+    /// Only packages whose name starts with PREFIX
+    @cli.Command(value_name: "PREFIX")
+    prefix: Option<str>,
+    /// Only the N largest packages, biggest first
+    @cli.Command(value_name: "N")
+    largest: Option<u64>,
+    /// Print a JSON array of {name, version, size}
+    json: bool,
+    /// Directory holding the NAME-VERSION/desc records
+    @cli.Command(value_name: "DIR")
+    db: str = "/var/lib/pacman/local",
+}
+
+/// What a scan of the database found: usable packages, and a line for each record that isn't.
+pub struct Scan {
+    pub packages: Vec<Package>,
+    pub problems: Vec<str>,
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        cli.run_as<Args>("blood-expac", "") { args => run(args) }
+    }
+}
+
+priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+    if args.largest is .Some(0) {
+        return cli.report(cli.refuse("error: --largest needs a number of at least 1"))
+    }
+    try {
+        let found = scan(args.db, args.prefix ?? "")?
+        for problem in found.problems {
+            std.sys.Stdio.eprintln("blood-expac: $problem")
+        }
+        // Pacman's own --dbpath is one level up, so that is the likely mistake.
+        let nested = std.path.join(args.db, "local")
+        if found.packages.is_empty() && !found.problems.is_empty() && std.sys.Fs.exists(nested)? {
+            std.sys.Stdio.eprintln("blood-expac: did you mean --db $nested?")
+        }
+        arrange(mut found.packages, args.largest)
+        std.sys.Stdio.write_out(render(found.packages, args.json))?
+        if found.problems.is_empty() { 0 } else { 1 }
+    } catch {
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("blood-expac: $path: ${kind.message()}")
+            1
+        }
+    }
+}
+
+/// Reads every record in `db` whose directory name starts with `prefix`. A package's directory is
+/// NAME-VERSION, so the others can't match and are never opened.
+pub fn scan(db: str, prefix: str) -> Scan needs { std.sys.Fs } fails { std.sys.IoError } {
+    let found = Scan { packages: [], problems: [] }
+    let data = std.bytes.Bytes.new()
+    let listing = std.sys.Fs.list_lossless(db)?
+    for raw in listing.invalid {
+        let dir = std.text.from_utf8_lossy(raw)
+        if dir.starts_with(prefix) {
+            found.problems.push("${std.path.join(db, dir)}: directory name is not UTF-8")
+        }
+    }
+    for entry in listing.entries {
+        // ALPM_DB_VERSION sits next to the records.
+        if entry.kind is .File || !entry.name.starts_with(prefix) { continue }
+        let path = std.path.join(std.path.join(db, entry.name), "desc")
+        data.clear()
+        try {
+            std.sys.Fs.read_into(path, mut data)?
+            let package = parse_desc(data)?
+            if entry.name != "${package.name}-${package.version}" {
+                fail BadRecord { reason: "directory name does not match ${package.name}-${package.version}" }
+            }
+            found.packages.push(move package)
+        } catch {
+            std.sys.IoError { kind, .. } => found.problems.push("$path: ${kind.message()}"),
+            BadRecord { reason } => found.problems.push("$path: $reason"),
+        }
+    }
+    found
+}
+
+/// Sorts by name, or keeps the `largest` biggest packages, with ties in name order.
+pub fn arrange(mut packages: Vec<Package>, largest: Option<u64>) {
+    if largest is .Some(count) {
+        packages.sort_by { a, b => b.size.cmp(a.size).then(a.name.cmp(b.name)) }
+        packages.truncate(count)
+    } else {
+        packages.sort_by { a, b => a.name.cmp(b.name) }
+    }
+}
+
+pub fn render(packages: Vec<Package>, json: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    if json {
+        out.push_str(std.json.encode(packages))
+        out.push_byte('\n')
+        return out
+    }
+    for package in packages {
+        out.push_str(package.name)
+        out.push_byte(' ')
+        out.push_str(package.version)
+        out.push_byte(' ')
+        out.push_u64(package.size)
+        out.push_byte('\n')
+    }
+    out
+}

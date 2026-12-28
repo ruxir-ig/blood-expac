@@ -1,0 +1,56 @@
+namespace expac
+
+priv fn reason(data: [u8]) -> str {
+    try {
+        let package = parse_desc(data)?
+        "parsed ${package.name}"
+    } catch {
+        BadRecord { reason } => reason,
+    }
+}
+
+test "reads the three fields and skips the rest" {
+    let got = parse_desc(b"%NAME%\nfoo\n\n%VERSION%\n1:2.0-1\n\n%LICENSE%\nMIT\nZlib\n\n%SIZE%\n42\n\n")?
+    assert got == Package { name: "foo", version: "1:2.0-1", size: 42 }
+}
+
+test "a missing size is zero, and the last newline is optional" {
+    let got = parse_desc(b"%NAME%\nbase\n\n%VERSION%\n3-4")?
+    assert got == Package { name: "base", version: "3-4", size: 0 }
+}
+
+test "headers inside other values are values" {
+    let got = parse_desc(b"%DESC%\n%SIZE%\n%NAME%\n\n%NAME%\nfoo\n\n%VERSION%\n1-1\n\n%SIZE%\n7\n")?
+    assert got == Package { name: "foo", version: "1-1", size: 7 }
+}
+
+test "says what is wrong with a record" {
+    assert reason(b"") == "missing %NAME%"
+    assert reason(b"%NAME%") == "empty %NAME%"
+    assert reason(b"%NAME%\nfoo\n") == "missing %VERSION%"
+    assert reason(b"%NAME%\nfoo\n\n%VERSION%\n\n") == "empty %VERSION%"
+    assert reason(b"%NAME%\nfoo\n\n%NAME%\nfoo\n") == "repeated %NAME%"
+    assert reason(b"%NAME%\n\xff\n") == "%NAME% is not UTF-8"
+}
+
+test "sizes are plain signed 64-bit byte counts" {
+    let head = "%NAME%\nfoo\n\n%VERSION%\n1-1\n\n%SIZE%\n"
+    let top = parse_desc("${head}9223372036854775807\n")?
+    assert top.size == 9223372036854775807
+    for bad in ["-1", "+1", "1k", " 1", "9223372036854775808"] {
+        assert reason("$head$bad\n") == "invalid %SIZE% '$bad'"
+    }
+    assert reason(head) == "empty %SIZE%"
+}
+
+test "sorts by name, or by size with ties in name order" {
+    let packages = [Package { name: "b", version: "1-1", size: 5 },
+        Package { name: "c", version: "1-1", size: 9 },
+        Package { name: "a", version: "1-1", size: 5 }]
+    let largest: Vec<Package> = packages.to_vec()
+    arrange(mut largest, .Some(2))
+    assert render(largest, false).to_str()? == "c 1-1 9\na 1-1 5\n"
+    let all: Vec<Package> = packages.to_vec()
+    arrange(mut all, .None)
+    assert render(all, false).to_str()? == "a 1-1 5\nb 1-1 5\nc 1-1 9\n"
+}
