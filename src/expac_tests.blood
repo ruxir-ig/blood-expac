@@ -43,12 +43,14 @@ test "sizes are plain signed 64-bit byte counts" {
     assert reason(head) == "empty %SIZE%"
 }
 
-test "sorts by name, or by size with ties in name order" {
-    let packages = [Package { name: "b", version: "1-1", size: 5 },
+test "sorts by name, or by size with ties in name order, across listings" {
+    let one: Vec<Package> = [Package { name: "b", version: "1-1", size: 5 }, Package { name: "same-start-2", version: "1-1", size: 1 }]
+    let two: Vec<Package> = [Package { name: "same-start-1", version: "1-1", size: 1 },
         Package { name: "c", version: "1-1", size: 9 },
         Package { name: "a", version: "1-1", size: 5 }]
-    let largest = render(packages, arrange(packages, .Some(2)), false)
+    let largest = merge([list(one.clone(), .Some(2), false), list([], .Some(2), false), list(two.clone(), .Some(2), false)], .Some(2), false)
     assert largest.to_str()? == "c 1-1 9\na 1-1 5\n"
-    let all = render(packages, arrange(packages, .None), false)
-    assert all.to_str()? == "a 1-1 5\nb 1-1 5\nc 1-1 9\n"
+    let all = merge([list(move one, .None, false), list(move two, .None, false)], .None, false)
+    assert all.to_str()? == "a 1-1 5\nb 1-1 5\nc 1-1 9\nsame-start-1 1-1 1\nsame-start-2 1-1 1\n"
+    assert merge([list([], .None, true)], .None, true).to_str()? == "[]\n"
 }

@@ -16,9 +16,18 @@ struct Args {
     db: str = "/var/lib/pacman/local",
 }
 
-/// What a scan of the database found: usable packages, and the records that aren't.
+/// Which packages to list, and how.
+pub struct Query {
+    pub db: str,
+    pub prefix: str,
+    pub largest: Option<u64>,
+    pub json: bool,
+}
+
+/// What a scan of the database found: usable packages, in as many listings as there were readers,
+/// and the records that aren't.
 pub struct Scan {
-    pub packages: Vec<Package>,
+    pub listings: Vec<Listing>,
     pub problems: Vec<Problem>,
 }
 
@@ -29,27 +38,26 @@ pub struct Problem {
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.os.Libc, Threads, std.tasks.PoolTasks } {
+    provide { std.sys.Host, std.os.Libc, Tables, std.sys.Threads.Live } {
         cli.run_as<Args>("blood-expac", "") { args => run(args) }
     }
 }
 
-priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Threads, std.tasks.Tasks } {
+priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Tables, std.sys.Threads } {
     if args.largest is .Some(0) {
         return cli.report(cli.refuse("error: --largest needs a number of at least 1"))
     }
     try {
-        let found = scan(args.db, args.prefix ?? "")?
+        let found = scan(Query { db: args.db.clone(), prefix: args.prefix.clone() ?? "", largest: args.largest, json: args.json })?
         for problem in found.problems {
             std.sys.Stdio.eprintln("blood-expac: ${problem.message}")
         }
         // Pacman's own --dbpath is one level up, so that is the likely mistake.
         let nested = std.path.join(args.db, "local")
-        if found.packages.is_empty() && !found.problems.is_empty() && std.sys.Fs.exists(nested)? {
+        if !found.problems.is_empty() && found.listings.all({ listing => listing.packages.is_empty() }) && std.sys.Fs.exists(nested)? {
             std.sys.Stdio.eprintln("blood-expac: did you mean --db $nested?")
         }
-        let order = arrange(found.packages, args.largest)
-        std.sys.Stdio.write_out(render(found.packages, order, args.json))?
+        std.sys.Stdio.write_out(merge(found.listings, args.largest, args.json))?
         if found.problems.is_empty() { 0 } else { 1 }
     } catch {
         std.os.Errno { code } => {
@@ -63,79 +71,172 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Th
     }
 }
 
-/// Records a task reads at a time.
-priv const BATCH: u64 = 32
-/// Tasks reading records at once. More finish hardly sooner and spend more CPU time.
-priv const READERS: u64 = 4
+/// `d_type` values of directory entries.
+priv const DT_UNKNOWN: u8 = 0
+priv const DT_REG: u8 = 8
+
+/// `st_mode`'s file type bits, and their value for a plain file.
+priv const S_IFMT: u16 = 0xf000
+priv const S_IFREG: u16 = 0x8000
+
+/// Bytes of directory entries a reader takes at a time, about 90 packages' worth. Small chunks keep
+/// the readers finishing together.
+priv const CHUNK: u64 = 4096
+/// The most threads reading records at once, where there are as many CPUs. More would hardly finish
+/// sooner, and would spend more CPU time.
+priv const READERS: u64 = 6
+/// The same two with a prefix. It leaves less to read per chunk, and more waiting for a turn at the
+/// directory.
+priv const FILTERED_CHUNK: u64 = 8192
+priv const FILTERED_READERS: u64 = 4
+/// How many wanted records in one chunk make starting the other readers worth its cost.
+priv const PLENTY: u64 = 8
 
 /// Linux's `CLONE_FILES` flag.
 priv const CLONE_FILES: i32 = 0x400
 
-shareable extern service Threads {
+shareable extern service Tables {
     fn unshare(flags: i32) -> i32 = "unshare";
 }
 
-/// Reads the records in `db` of the packages whose name starts with `prefix`. A package's directory
-/// is NAME-VERSION, so one that doesn't start with `prefix` can't match and is never opened.
-/// Packages come in no set order.
-pub fn scan(db: str, prefix: str) -> Scan needs { std.os.Libc, Threads, std.tasks.Tasks } fails { std.os.Errno } {
-    let found = Scan { packages: [], problems: [] }
-    let listing = std.os.list_dir_lossless(db)?
-    // ALPM_DB_VERSION sits next to the records.
-    listing.entries.retain { entry => !(entry.kind is .File) && entry.name.starts_with(prefix) }
-    let count = listing.entries.len()
-    let root = std.os.DirFd.open_dir(db)?
+/// What one reader found, whether it met a name that isn't UTF-8, and why it couldn't read the
+/// directory to its end, if it couldn't.
+priv struct Part {
+    listing: Listing,
+    problems: Vec<Problem>,
+    unnamed: bool,
+    failure: Option<std.os.Errno>,
+}
+
+/// What a helper thread needs. The scan keeps `root` open until every helper has finished.
+priv struct Task { query: Query, root: i32 }
+
+/// Reads the records in the database of the packages whose name starts with the prefix. A package's
+/// directory is NAME-VERSION, so one that doesn't start with it can't match and is never opened.
+pub fn scan(query: Query) -> Scan needs { std.os.Libc, Tables, std.sys.Threads } fails { std.os.Errno } {
+    let root = std.os.DirFd.open_dir(query.db)?
     defer std.os.DirFd.close_quiet(move root)
-    let parts = std.tasks.for_n_bounded((count + BATCH - 1) / BATCH, READERS) { i =>
-        read_records(root.borrow_dir(), db, listing.entries[i * BATCH..std.num.min((i + 1) * BATCH, count)])
+    // This thread reads too, and does all of it when no other can start.
+    let readers = if query.prefix.is_empty() { READERS } else { FILTERED_READERS }
+    let helpers: Vec<std.sys.Thread<Part>> = []
+    let found = read_records(root, query) { wanted =>
+        if wanted >= PLENTY && helpers.is_empty() {
+            for _ in 1..std.num.min(readers, std.os.cpu_count()) {
+                let task = Task { query: query.clone(), root: root.raw_fd() }
+                match std.sys.Thread.spawn(move task, std.sys.Thread.Options {}, help) {
+                    .Ok(helper) => helpers.push(move helper),
+                    .Err(_) => break,
+                }
+            }
+        }
     }
-    for part in move parts {
-        found.packages.append_move(move part.packages)
+    let listings: Vec<Listing> = [found.listing]
+    for helper in move helpers {
+        let part = std.sys.Thread.join(move helper)
+        listings.push(part.listing)
         found.problems.append_move(move part.problems)
+        found.unnamed = found.unnamed || part.unnamed
+        if part.failure is .Some(_) { found.failure = part.failure }
     }
-    // The prefix `foo-` also fits the directory of `foo` itself, foo-1.0-1.
-    found.packages.retain { package => package.name.starts_with(prefix) }
+    if found.failure is .Some(failure) { fail failure }
     found.problems.sort_by { a, b => a.dir.cmp(b.dir) }
+    let problems = if found.unnamed { unnamed_dirs(query.db, query.prefix)? } else { [] }
+    problems.append_move(move found.problems)
+    Scan { listings, problems }
+}
+
+/// The entries of `db` whose names aren't UTF-8, in the directory's own order. They are so rare that
+/// listing it again is cheaper than having every reader keep track of that order.
+priv fn unnamed_dirs(db: str, prefix: str) -> Vec<Problem> needs { std.os.Libc } fails { std.os.Errno } {
     let unnamed: Vec<Problem> = []
-    for raw in listing.invalid {
+    for raw in std.os.list_dir_lossless(db)?.invalid {
         let dir = std.text.from_utf8_lossy(raw)
         if dir.starts_with(prefix) {
             unnamed.push(Problem { message: "${std.path.join(db, dir)}: directory name is not UTF-8", dir })
         }
     }
-    unnamed.append_move(move found.problems)
-    Scan { packages: found.packages, problems: unnamed }
+    unnamed
 }
 
-priv fn read_records(root: std.os.BorrowedDirFd, db: str, dirs: [std.sys.DirEntry]) -> Scan needs { std.os.Libc, Threads } {
+priv fn help(move task: Task) -> Part needs { std.os.Libc, Tables } {
     // With its own descriptor table, a reader's opens and closes don't wait for the others'. Where
     // that is refused, as in some containers, the shared table works too.
-    let _ = Threads.unshare(CLONE_FILES)
-    let found = Scan { packages: Vec.with_capacity(dirs.len()), problems: [] }
-    let path = std.bytes.Bytes.with_capacity(256)
-    let data = std.bytes.Bytes.with_capacity(16384)
-    for entry in dirs {
-        try {
-            found.packages.push(read_record(root, entry.name, mut path, mut data)?)
-        } catch {
-            std.os.Errno { code } => found.problems.push(problem(db, entry.name, std.sys.io_of(code, "").kind.message())),
-            BadRecord { reason } => found.problems.push(problem(db, entry.name, reason)),
-        }
-    }
+    let _ = Tables.unshare(CLONE_FILES)
+    // Borrowed from the scan, so never closed here.
+    let root = std.os.DirFd.from_raw(task.root)
+    let found = read_records(root, task.query) { _ => }
+    let _ = std.os.DirFd.into_raw(move root)
     found
 }
 
-priv fn problem(db: str, dir: str, reason: str) -> Problem {
-    let file = std.path.join(std.path.join(db, dir), "desc")
-    Problem { dir: dir.clone(), message: "$file: $reason" }
+/// Reads chunks of the directory, and the wanted records each names, until nothing is left. Readers
+/// of one open directory each get different chunks. `start` hears how many records a chunk has.
+priv fn read_records(root: std.os.DirFd, query: Query, start: |u64| -> ()) -> Part needs { std.os.Libc } {
+    let Query { db, prefix, .. } = query
+    let packages: Vec<Package> = []
+    let problems: Vec<Problem> = []
+    let unnamed = false
+    let failure: Option<std.os.Errno> = .None
+    let cursor = std.os.DirCursor.new()
+    let chunk = if prefix.is_empty() { CHUNK } else { FILTERED_CHUNK }
+    let names = std.bytes.Bytes.with_capacity(chunk)
+    let wanted: Vec<std.os.RawDirent> = []
+    let path = std.bytes.Bytes.with_capacity(256)
+    let data = std.bytes.Bytes.with_capacity(16384)
+    try {
+        while cursor.read_chunk(root, mut names, chunk)? {
+            wanted.clear()
+            while cursor.next_in_chunk(names)? is .Some(entry) {
+                let name = names.view_range(entry.name_off, entry.name_off + entry.name_len)
+                if !std.bytes.is_valid_utf8(name) {
+                    unnamed = true
+                } else if std.bytes.starts_with(name, prefix) && !is_file(root, names, entry) {
+                    wanted.push(entry)
+                }
+            }
+            start(wanted.len())
+            for entry in wanted {
+                let dir = names.view_range(entry.name_off, entry.name_off + entry.name_len)
+                try {
+                    packages.push(read_record(root, dir, mut path, mut data)?)
+                } catch {
+                    std.os.Errno { code } => problems.push(problem(db, dir, std.sys.io_of(code, "").kind.message())),
+                    BadRecord { reason } => problems.push(problem(db, dir, reason)),
+                }
+            }
+        }
+    } catch {
+        std.os.Errno { code } => { failure = .Some(std.os.Errno { code }) },
+    }
+    // The prefix `foo-` also fits the directory of `foo` itself, foo-1.0-1.
+    packages.retain { package => package.name.starts_with(prefix) }
+    Part { listing: list(move packages, query.largest, query.json), problems, unnamed, failure }
+}
+
+/// Whether `entry` is a plain file, as ALPM_DB_VERSION is, rather than a record's directory.
+priv fn is_file(root: std.os.DirFd, names: std.bytes.Bytes, entry: std.os.RawDirent) -> bool needs { std.os.Libc } {
+    if entry.dtype != DT_UNKNOWN { return entry.dtype == DT_REG }
+    // Some filesystems don't say, so ask.
+    let name = names.view_range(entry.name_off, entry.name_off + entry.name_len)
+    try {
+        std.sys.stat_mode(root.fstatat_bytes(name, std.os.AT_SYMLINK_NOFOLLOW)?) & S_IFMT == S_IFREG
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+}
+
+priv fn problem(db: str, dir: [u8], reason: str) -> Problem {
+    let name = std.text.from_utf8_lossy(dir)
+    let file = std.path.join(std.path.join(db, name), "desc")
+    Problem { dir: name, message: "$file: $reason" }
 }
 
 /// Reads and checks the record in `dir`. `path` and `data` are scratch space.
-priv fn read_record(root: std.os.BorrowedDirFd, dir: str, mut path: std.bytes.Bytes, mut data: std.bytes.Bytes) -> Package
+priv fn read_record(root: std.os.DirFd, dir: [u8], mut path: std.bytes.Bytes, mut data: std.bytes.Bytes) -> Package
     needs { std.os.Libc } fails { std.os.Errno, BadRecord }
 {
     path.clear()
-    path.push_str(dir)
+    path.push_bytes(dir)
     path.push_str("/desc\0")
     data.clear()
     read_file(root, path, mut data)?
@@ -147,25 +248,33 @@ priv fn read_record(root: std.os.BorrowedDirFd, dir: str, mut path: std.bytes.By
 }
 
 /// Appends the file at `path`, which ends in a NUL, to `into`.
-priv fn read_file(root: std.os.BorrowedDirFd, path: std.bytes.Bytes, mut into: std.bytes.Bytes) needs { std.os.Libc } fails { std.os.Errno } {
+priv fn read_file(root: std.os.DirFd, path: std.bytes.Bytes, mut into: std.bytes.Bytes) needs { std.os.Libc } fails { std.os.Errno } {
     let fd = root.open_file_at_in(path, 0, path.len() - 1)?
     defer std.os.close(move fd)?
     while into.read_from_fd(fd, 4096)? > 0 { }
 }
 
 /// Whether `dir` is NAME-VERSION.
-priv fn is_record_dir(dir: str, package: Package) -> bool {
+priv fn is_record_dir(dir: [u8], package: Package) -> bool {
     let split = package.name.len()
-    dir.len() == split + 1 + package.version.len() && dir.byte(split) == '-'
-        && dir.starts_with(package.name) && dir.ends_with(package.version)
+    dir.len() == split + 1 + package.version.len() && dir[split] == '-'
+        && std.bytes.starts_with(dir, package.name) && std.bytes.ends_with(dir, package.version)
 }
 
 /// A package's place in the output: `key` settles most comparisons without reading its name.
 @derive(Copy)
 priv struct Rank { key: u64, at: u64 }
 
-/// The indices of `packages` by name, or of the `largest` biggest, with ties in name order.
-pub fn arrange(packages: [Package], largest: Option<u64>) -> Vec<u64> {
+/// Some packages, their order in the output, and the text of each in that order, up to its `ends`.
+pub struct Listing {
+    pub packages: Vec<Package>,
+    priv ranks: Vec<Rank>,
+    priv text: std.bytes.Bytes,
+    priv ends: Vec<u64>,
+}
+
+/// Lists `packages` by name, or the `largest` biggest, with ties in name order.
+pub fn list(move packages: Vec<Package>, largest: Option<u64>, json: bool) -> Listing {
     let ranks = [Rank {
         key: if largest.is_some() { std.u64.MAX - packages[i].size } else { leading_bytes(packages[i].name) },
         at: i,
@@ -174,7 +283,53 @@ pub fn arrange(packages: [Package], largest: Option<u64>) -> Vec<u64> {
         a.key.cmp(b.key).then_with() { by_name(packages[a.at], packages[b.at]) }
     }
     ranks.truncate(largest ?? ranks.len())
-    [rank.at for rank in ranks]
+    let text = std.bytes.Bytes.with_capacity(ranks.len() * if json { 80 } else { 48 })
+    let ends: Vec<u64> = Vec.with_capacity(ranks.len())
+    for rank in ranks {
+        render(packages[rank.at], json, mut text)
+        ends.push(text.len())
+    }
+    Listing { packages, ranks, text, ends }
+}
+
+/// The whole output: `listings` as one, in the same order.
+pub fn merge(listings: [Listing], largest: Option<u64>, json: bool) -> std.bytes.Bytes {
+    let total: u64 = 0
+    let size: u64 = 3
+    for listing in listings {
+        total += listing.ranks.len()
+        size += listing.text.len() + listing.ranks.len()
+    }
+    let out = std.bytes.Bytes.with_capacity(size)
+    if json { out.push_byte('[') }
+    let taken = [0u64 for _ in listings]
+    for i in 0..std.num.min(total, largest ?? total) {
+        let first: Option<u64> = .None
+        for j in 0..listings.len() {
+            if taken[j] < listings[j].ranks.len()
+                && (first is .None || first is .Some(best) && comes_before(listings[j], taken[j], listings[best], taken[best]))
+            {
+                first = .Some(j)
+            }
+        }
+        let .Some(from) = first else { break }
+        if json && i > 0 { out.push_byte(',') }
+        let at = taken[from]
+        let start = if at == 0 { 0 } else { listings[from].ends[at - 1] }
+        out.push_bytes(listings[from].text.view_range(start, listings[from].ends[at]))
+        taken[from] = at + 1
+    }
+    if json { out.push_str("]\n") }
+    out
+}
+
+/// Whether the `i`th package of `a` comes before the `j`th of `b`.
+@inline
+priv fn comes_before(a: Listing, i: u64, b: Listing, j: u64) -> bool {
+    let left = a.ranks[i]
+    let right = b.ranks[j]
+    if left.key != right.key { return left.key < right.key }
+    by_name(a.packages[left.at], b.packages[right.at]) is .Less
 }
 
 /// The first eight bytes of `name` as a number that sorts the same way.
@@ -192,24 +347,15 @@ priv fn by_name(a: Package, b: Package) -> std.Ordering {
     a.name.cmp(b.name).then_with() { a.version.cmp(b.version) }
 }
 
-pub fn render(packages: [Package], order: [u64], json: bool) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.with_capacity(order.len() * 48 + 16)
+priv fn render(package: Package, json: bool, mut out: std.bytes.Bytes) {
     if json {
-        out.push_byte('[')
-        for i in 0..order.len() {
-            if i > 0 { out.push_byte(',') }
-            out.push_str(std.json.encode(packages[order[i]]))
-        }
-        out.push_str("]\n")
-        return out
+        out.push_str(std.json.encode(package))
+        return
     }
-    for at in order {
-        out.push_str(packages[at].name)
-        out.push_byte(' ')
-        out.push_str(packages[at].version)
-        out.push_byte(' ')
-        out.push_u64(packages[at].size)
-        out.push_byte('\n')
-    }
-    out
+    out.push_str(package.name)
+    out.push_byte(' ')
+    out.push_str(package.version)
+    out.push_byte(' ')
+    out.push_u64(package.size)
+    out.push_byte('\n')
 }

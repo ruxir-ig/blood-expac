@@ -1,6 +1,7 @@
 import json
 import os
 from pathlib import Path
+import resource
 import shutil
 import subprocess
 import tempfile
@@ -95,6 +96,46 @@ class CLI(unittest.TestCase):
             self.assertEqual(result.stdout.decode(), "".join(f"{n} {v} {s}\n" for n, v, s in expected))
             self.assertEqual([line.split(b": ")[1] for line in result.stderr.splitlines()],
                              [os.fsencode(self.db / d / "desc") for d in broken])
+
+    def test_readers_split_the_directory_without_loss(self):
+        # Many chunks of directory entries, listed by one reader and by several.
+        rows = sorted((f"{'lib' if i % 3 else 'app'}{i * 7919 % 2000:04}-{'n' * (i % 40)}", "1-1", i % 11)
+                      for i in range(2000))
+        for row in rows:
+            self.record(*row)
+        libs = [row for row in rows if row[0].startswith("lib")]
+        cpus = os.sched_getaffinity(0)
+        self.addCleanup(os.sched_setaffinity, 0, cpus)
+        for allowed in {min(cpus)}, cpus:
+            os.sched_setaffinity(0, allowed)
+            for json_args in [], ["--json"]:
+                self.check_rows(rows, "--db", self.db, *json_args)
+                self.check_rows(libs, "--db", self.db, "--prefix=lib", *json_args)
+                self.check_rows(largest(rows, 700), "--db", self.db, "--largest=700", *json_args)
+                self.check_rows(largest(rows, 2000), "--db", self.db, "--largest=9999", *json_args)
+
+    @nonroot
+    def test_no_threads_available(self):
+        rows = [(f"package{i:03}", "1-1", i) for i in range(300)]
+        for row in rows:
+            self.record(*row)
+        limit = resource.getrlimit(resource.RLIMIT_NPROC)
+        result = subprocess.run([BINARY, "--db", self.db], capture_output=True, env=ENV, timeout=15,
+                                preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NPROC, (1, limit[1])))
+        self.assertEqual((result.returncode, result.stderr), (0, b""))
+        self.assertEqual(result.stdout.decode(), "".join(f"{n} {v} {s}\n" for n, v, s in rows))
+
+    def test_names_that_are_not_utf8_keep_the_directory_order(self):
+        self.record("good", size=4)
+        for i in range(200):
+            os.mkdir(os.fsencode(self.db) + b"/bad%d\xff-1-1" % (i * 37 % 200))
+        listed = [name for name in os.listdir(os.fsencode(self.db)) if b"\xff" in name]
+        for args, expected in ([], listed), (["--prefix=bad1"], [n for n in listed if n.startswith(b"bad1")]):
+            result = self.invoke("--db", self.db, *args, status=1)
+            self.assertEqual(result.stdout, b"" if args else b"good 1-1 4\n")
+            self.assertEqual(result.stderr.splitlines(),
+                             [b"blood-expac: " + os.fsencode(self.db) + b"/" + name.replace(b"\xff", "\ufffd".encode())
+                              + b": directory name is not UTF-8" for name in expected])
 
     def test_empty_and_non_directories(self):
         self.check_rows([], "--db", self.db)
