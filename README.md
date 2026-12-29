@@ -4,7 +4,7 @@ Which installed packages take up the most space? On Arch Linux, `blood-expac` re
 
 ## Try it
 
-Build on Linux with Blood 0.0.25, Clang 16 or later and Make. Run the commands from the repository root. For a CPU without AVX2, try `BLOOD_CPU=generic make build`.
+Build on Linux with Blood 0.0.25, Clang 16 or later and Make. The build uses full link-time optimization when `ld.lld` is available. Run `make build LTO=off` to disable it. Run the commands from the repository root. For a CPU without AVX2, try `BLOOD_CPU=generic make build`.
 
 ```sh
 make build
@@ -31,23 +31,23 @@ The database path is one level below pacman’s own `--dbpath`. For an offline c
 
 ## How it compares with expac
 
-![Full listing took 4.02 ms with blood-expac and 27.87 ms with expac.](docs/benchmark.png)
+![blood-expac. 35.2% less time to list 1,839 Arch packages. Median elapsed time. Current Blood 2.20 ms, Previous Blood 3.40 ms. All 55,081 bytes matched expac, which took 22.79 ms. 60 pairs  /  warm cache.](docs/benchmark.png)
 
-This covers one [expac](https://man.archlinux.org/man/expac.1) query, `expac -Q '%n %v %m'`. Use expac for custom fields, format strings, sync databases and package archives.
+Listing 1,839 installed packages took **35.2% less time** than the previous Blood build. All 55,081 output bytes matched expac. Each row gives the median time in milliseconds, including startup, with a warm filesystem cache.
 
-The full listing took **85.6% less time than expac** and 57.4% less than the previous Blood build. Every name, version and installed size matched across all 1,839 packages. The new version won all 60 full-list rounds against both tools.
-
-| Query | expac 10 | [Previous Blood](https://github.com/ruxir-ig/blood-expac/tree/6a0ad4bd205c41af39e8a06d14a2e861c02f57b8) | Current Blood | Rounds |
+| Workload | Stock | Before | After | Rounds |
 |---|---:|---:|---:|---:|
-| All packages | 27.87 ms | 9.43 ms | 4.02 ms | 60 |
-| Largest 20 | 27.60 ms | 9.45 ms | 3.74 ms | 36 |
-| Single match | 10.80 ms | 1.90 ms | 1.43 ms | 36 |
+| All packages | 22.788 | 3.397 | 2.200 | 60 |
+| Largest 20 | 30.906 | 3.600 | 2.105 | 36 |
+| One match | 15.681 | 1.799 | 1.663 | 36 |
 
-These are median wall times including startup on CachyOS with a Core i7-13620H, warm filesystem cache and randomized order. The top 20 baseline also runs `LC_ALL=C sort -k3,3nr -k1,1 | head -20`. The single match compares an exact lookup for `blood-lang` to a prefix that returned just that package on this machine.
+Stock is expac 10. For the largest 20 it runs with GNU `sort` and `head`. The single result compares an exact lookup of `blood-lang` with a prefix that returned only that package.
 
-Four readers open records relative to the database directory and reuse buffers. Each reader requests its own file descriptor table through Linux `unshare(CLONE_FILES)`. If that call is denied, the readers can share a table. The full listing used 3.09 MiB peak RSS, up from 2.70 MiB in the previous build. Parallel reads may use more CPU on some systems. See [the alternatives and trial results](bench/trials.md).
+Up to six readers share the directory scan, sort their own results and merge them for output. Prefix queries use up to four readers. In a separate comparison, the updated build took 3.22 ms alongside a six-thread C program that only listed, opened and read the same files in 3.08 ms. Its scheduling differs, so this gives a rough estimate of how much time goes to file access.
 
-The prefix check now uses the package name after parsing. For example, `--prefix python-` can return `python-pip` and excludes `python`, even though its database directory starts with `python-`. I checked all 20 live JSON queries and 96 listing queries against a separate synthetic database with 4,098 records.
+All 20 live JSON comparisons and 96 queries on a synthetic 4,098-record database passed. Prefixes match package names. For example, `--prefix python-` excludes `python` even if the directory starts with `python-`.
+
+Measurements include the [starting build](https://github.com/ruxir-ig/blood-expac/tree/53bed94097c42452be1a58953beb0589394650f5) and the updated build on a Core i7-13620H running CachyOS and Blood 0.0.25. See [five optimization rounds](bench/rounds.md) for the changes and rejected experiments.
 
 ## Check your own system
 

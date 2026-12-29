@@ -1,13 +1,13 @@
 {
-  "tested_commit": "1e94a628cc67964299f0cb788efc17a165d18d54",
-  "previous_commit": "6a0ad4bd205c41af39e8a06d14a2e861c02f57b8",
-  "system": "CachyOS Linux 7.4 x86-64, Core i7-13620H, balanced on AC, Blood 0.0.25, Clang 23.1.7",
+  "tested_commit": "f447bb46fea80d8a86ef8822c88f86173b8166c7",
+  "previous_commit": "53bed94097c42452be1a58953beb0589394650f5",
+  "system": "CachyOS, Linux 7.4 x86-64, Core i7-13620H on AC, Blood 0.0.25, Clang 23.1.7",
   "column_order": [
     "expac 10",
     "previous blood-expac",
     "current blood-expac"
   ],
-  "units": "Times in ms. RSS, PSS and Private_Dirty in KiB. Pattern bytes exclude the newline. Paired speedups use baseline / current per round. Intervals use 5,000 bootstrap samples of the paired median.",
+  "units": "Milliseconds, KiB for RSS and PSS, GiB/s for transfer rates. Pattern length excludes newline. Terminal updates exclude first frame. Intervals use paired bootstrap medians.",
   "results": {
     "list": {
       "stdout_bytes": [
@@ -19,83 +19,83 @@
       "packages": 1839,
       "digest": "1581f2ab531db6fce69c20e89acf48d06fe56ded792a1059cf6a4eafc13d7b11",
       "json_checks_per_build": 20,
-      "prior_json_failures": 4,
+      "prior_json_failures": 0,
       "current_json_failures": 0,
       "ms": [
         {
-          "median": 27.869431,
-          "minimum": 17.399651,
-          "maximum": 46.95694,
-          "p95": 38.627412
+          "median": 22.787647999999997,
+          "minimum": 16.944232,
+          "maximum": 40.58535,
+          "p95": 33.311293
         },
         {
-          "median": 9.430201,
-          "minimum": 5.190198,
-          "maximum": 12.673294,
-          "p95": 11.810694
+          "median": 3.3966045,
+          "minimum": 2.514778,
+          "maximum": 5.97782,
+          "p95": 5.528929
         },
         {
-          "median": 4.018712,
-          "minimum": 2.44546,
-          "maximum": 6.694394,
-          "p95": 5.472365
+          "median": 2.200047,
+          "minimum": 1.580003,
+          "maximum": 3.615868,
+          "p95": 3.20005
         }
       ],
       "cpu_ms": [
         {
-          "median": 27.506,
-          "minimum": 17.167,
-          "maximum": 46.329,
-          "p95": 37.986
+          "median": 22.5765,
+          "minimum": 16.77,
+          "maximum": 39.982,
+          "p95": 32.891
         },
         {
-          "median": 9.251999999999999,
-          "minimum": 5.091,
-          "maximum": 12.436,
-          "p95": 11.569
+          "median": 7.228,
+          "minimum": 5.411,
+          "maximum": 13.414,
+          "p95": 12.73
         },
         {
-          "median": 8.8515,
-          "minimum": 5.651,
-          "maximum": 14.922,
-          "p95": 12.246
+          "median": 6.704000000000001,
+          "minimum": 4.941,
+          "maximum": 12.04,
+          "p95": 10.861
         }
       ],
       "rss_kib": [
         {
-          "median": 18240.0,
-          "minimum": 17728,
-          "maximum": 18604,
-          "p95": 18532
+          "median": 18230.0,
+          "minimum": 17812,
+          "maximum": 18596,
+          "p95": 18560
         },
         {
-          "median": 2764.0,
-          "minimum": 2644,
-          "maximum": 3008,
-          "p95": 2828
+          "median": 2934.0,
+          "minimum": 2824,
+          "maximum": 3120,
+          "p95": 3100
         },
         {
-          "median": 3164.0,
-          "minimum": 2844,
-          "maximum": 3356,
-          "p95": 3348
+          "median": 2912.0,
+          "minimum": 2680,
+          "maximum": 3080,
+          "p95": 3076
         }
       ],
       "rounds": 60,
       "vs_stock": {
         "wins": 60,
-        "paired_speedup": 6.742737386211703,
+        "paired_speedup": 10.645222279856592,
         "interval": [
-          6.297664814798233,
-          7.159777769011766
+          9.825996284722796,
+          11.38826881152458
         ]
       },
       "vs_previous": {
         "wins": 60,
-        "paired_speedup": 2.153355507838837,
+        "paired_speedup": 1.472815761890592,
         "interval": [
-          2.042647142161739,
-          2.357755323716274
+          1.4320047918018992,
+          1.5662286196204005
         ]
       }
     },
@@ -108,79 +108,79 @@
       "identical": true,
       "ms": [
         {
-          "median": 27.603524999999998,
-          "minimum": 21.131728,
-          "maximum": 39.560398,
-          "p95": 39.250782
+          "median": 30.9062535,
+          "minimum": 21.311332,
+          "maximum": 44.188559,
+          "p95": 37.599342
         },
         {
-          "median": 9.446759499999999,
-          "minimum": 5.529411,
-          "maximum": 13.361689,
-          "p95": 12.907044
+          "median": 3.6002285,
+          "minimum": 2.506513,
+          "maximum": 5.286274,
+          "p95": 5.247511
         },
         {
-          "median": 3.7438105,
-          "minimum": 2.883626,
-          "maximum": 5.605271,
-          "p95": 5.440653
+          "median": 2.104649,
+          "minimum": 1.870065,
+          "maximum": 3.267731,
+          "p95": 3.113073
         }
       ],
       "cpu_ms": [
         {
-          "median": 29.6045,
-          "minimum": 22.624,
-          "maximum": 41.916,
-          "p95": 41.464
+          "median": 33.1885,
+          "minimum": 23.358,
+          "maximum": 46.441,
+          "p95": 39.809
         },
         {
-          "median": 9.236999999999998,
-          "minimum": 5.297,
-          "maximum": 13.121,
-          "p95": 12.662
+          "median": 8.1915,
+          "minimum": 6.315,
+          "maximum": 12.425,
+          "p95": 12.394
         },
         {
-          "median": 8.0555,
-          "minimum": 6.187,
-          "maximum": 12.775,
-          "p95": 12.77
+          "median": 6.763999999999999,
+          "minimum": 5.903,
+          "maximum": 11.302,
+          "p95": 10.696
         }
       ],
       "rss_kib": [
         {
-          "median": 18206.0,
-          "minimum": 17652,
-          "maximum": 18572,
-          "p95": 18508
+          "median": 18296.0,
+          "minimum": 17876,
+          "maximum": 18628,
+          "p95": 18620
         },
         {
-          "median": 2762.0,
-          "minimum": 2700,
-          "maximum": 3020,
-          "p95": 2892
+          "median": 2996.0,
+          "minimum": 2872,
+          "maximum": 3140,
+          "p95": 3080
         },
         {
-          "median": 3164.0,
-          "minimum": 2908,
-          "maximum": 3228,
-          "p95": 3228
+          "median": 2892.0,
+          "minimum": 2668,
+          "maximum": 2956,
+          "p95": 2956
         }
       ],
       "rounds": 36,
       "vs_stock": {
         "wins": 36,
-        "paired_speedup": 7.090972375461794,
+        "paired_speedup": 14.258577711205074,
         "interval": [
-          6.736018640367828,
-          7.856921435515304
+          13.384543275771458,
+          14.729123461688863
         ]
       },
       "vs_previous": {
         "wins": 36,
-        "paired_speedup": 2.316262867727063,
+        "paired_speedup": 1.6586140617560723,
         "interval": [
-          2.159850063656371,
-          2.5046714557935004
+          1.6068931206236718,
+          1.7163343217873088
         ]
       }
     },
@@ -193,79 +193,79 @@
       "identical": true,
       "ms": [
         {
-          "median": 10.7992835,
-          "minimum": 7.854545,
-          "maximum": 18.249469,
-          "p95": 17.747599
+          "median": 15.6810535,
+          "minimum": 9.514499,
+          "maximum": 29.63619,
+          "p95": 28.592221
         },
         {
-          "median": 1.8963915,
-          "minimum": 1.396179,
-          "maximum": 2.869859,
-          "p95": 2.845374
+          "median": 1.7987565,
+          "minimum": 1.192792,
+          "maximum": 3.553355,
+          "p95": 3.403719
         },
         {
-          "median": 1.4303015000000001,
-          "minimum": 1.1331,
-          "maximum": 2.286602,
-          "p95": 2.214787
+          "median": 1.6630455,
+          "minimum": 1.035996,
+          "maximum": 3.440688,
+          "p95": 3.237176
         }
       ],
       "cpu_ms": [
         {
-          "median": 10.6065,
-          "minimum": 7.687,
-          "maximum": 17.771,
-          "p95": 17.366
+          "median": 15.362,
+          "minimum": 9.372,
+          "maximum": 28.926,
+          "p95": 28.008
         },
         {
-          "median": 1.7694999999999999,
-          "minimum": 1.316,
-          "maximum": 2.694,
-          "p95": 2.636
+          "median": 1.6385,
+          "minimum": 1.082,
+          "maximum": 3.332,
+          "p95": 3.133
         },
         {
-          "median": 1.2875,
-          "minimum": 1.01,
-          "maximum": 2.092,
-          "p95": 2.028
+          "median": 1.4825,
+          "minimum": 0.824,
+          "maximum": 3.13,
+          "p95": 2.896
         }
       ],
       "rss_kib": [
         {
           "median": 15510.0,
-          "minimum": 15176,
-          "maximum": 15800,
-          "p95": 15760
+          "minimum": 15204,
+          "maximum": 15876,
+          "p95": 15756
         },
         {
-          "median": 2790.0,
-          "minimum": 2528,
-          "maximum": 2884,
-          "p95": 2884
+          "median": 2746.0,
+          "minimum": 2480,
+          "maximum": 2896,
+          "p95": 2896
         },
         {
-          "median": 2972.0,
-          "minimum": 2764,
-          "maximum": 3100,
-          "p95": 3100
+          "median": 2756.0,
+          "minimum": 2396,
+          "maximum": 2836,
+          "p95": 2828
         }
       ],
       "rounds": 36,
       "vs_stock": {
         "wins": 36,
-        "paired_speedup": 7.738269764415183,
+        "paired_speedup": 9.582172693688918,
         "interval": [
-          7.343229996598828,
-          8.256113667534203
+          9.209839728902125,
+          9.875928116114908
         ]
       },
       "vs_previous": {
-        "wins": 35,
-        "paired_speedup": 1.345416670090307,
+        "wins": 32,
+        "paired_speedup": 1.1262863329403046,
         "interval": [
-          1.2985930564705201,
-          1.3997809991122905
+          1.1060299365156705,
+          1.1658448845801272
         ]
       }
     }
@@ -274,5 +274,256 @@
     "records": 4098,
     "queries": 96,
     "errors": 0
+  },
+  "supplementary": {
+    "expac-lib": {
+      "rounds": 48,
+      "ms": [
+        3.1962015,
+        2.274032
+      ],
+      "cpu_ms": [
+        5.2925,
+        4.411
+      ],
+      "rss_kib": [
+        2890.0,
+        2856.0
+      ],
+      "out_bytes": [
+        26809.0,
+        26809.0
+      ]
+    },
+    "expac-python-": {
+      "rounds": 48,
+      "ms": [
+        2.670721,
+        1.8209305
+      ],
+      "cpu_ms": [
+        3.447,
+        3.1275
+      ],
+      "rss_kib": [
+        2828.0,
+        2882.0
+      ],
+      "out_bytes": [
+        5378.0,
+        5378.0
+      ]
+    },
+    "expac-zlib": {
+      "rounds": 48,
+      "ms": [
+        1.521553,
+        1.352023
+      ],
+      "cpu_ms": [
+        1.4144999999999999,
+        1.2494999999999998
+      ],
+      "rss_kib": [
+        2780.0,
+        2740.0
+      ],
+      "out_bytes": [
+        115.0,
+        115.0
+      ]
+    }
+  },
+  "method": "Warm medians. Supplementary regex, prefix and replay results use only previous and current Blood, in that order. Watcher CPU excludes the command and is in microseconds per update. Btrfs permits sharing and excludes destination sync. The small-write CPU figure covers the relay only.",
+  "paired_vs_previous": {
+    "expac/list/ms": {
+      "rounds": 60,
+      "wins": 60,
+      "relative_speed": 1.472815761890592,
+      "low": 1.430199055175595,
+      "high": 1.5662286196204005,
+      "previous": 3.3966045,
+      "current": 2.200047
+    },
+    "expac/list/cpu_ms": {
+      "rounds": 60,
+      "wins": 38,
+      "relative_speed": 1.0598273668476048,
+      "low": 1.0091575091575091,
+      "high": 1.0912326703701731,
+      "previous": 7.228,
+      "current": 6.704000000000001
+    },
+    "expac/list/rss_kib": {
+      "rounds": 60,
+      "wins": 38,
+      "relative_speed": 1.016470326655512,
+      "low": 1.0013736263736264,
+      "high": 1.032520325203252,
+      "previous": 2934.0,
+      "current": 2912.0
+    },
+    "expac/largest/ms": {
+      "rounds": 36,
+      "wins": 36,
+      "relative_speed": 1.6586140617560723,
+      "low": 1.6068931206236718,
+      "high": 1.7163343217873088,
+      "previous": 3.6002285,
+      "current": 2.104649
+    },
+    "expac/largest/cpu_ms": {
+      "rounds": 36,
+      "wins": 31,
+      "relative_speed": 1.1144981968453305,
+      "low": 1.0775669444220362,
+      "high": 1.2137879911045217,
+      "previous": 8.1915,
+      "current": 6.763999999999999
+    },
+    "expac/largest/rss_kib": {
+      "rounds": 36,
+      "wins": 34,
+      "relative_speed": 1.0234047512564146,
+      "low": 1.018970189701897,
+      "high": 1.0393381772382133,
+      "previous": 2996.0,
+      "current": 2892.0
+    },
+    "expac/one/ms": {
+      "rounds": 36,
+      "wins": 32,
+      "relative_speed": 1.1262863329403046,
+      "low": 1.1060299365156705,
+      "high": 1.1658448845801272,
+      "previous": 1.7987565,
+      "current": 1.6630455
+    },
+    "expac/one/cpu_ms": {
+      "rounds": 36,
+      "wins": 33,
+      "relative_speed": 1.1423580551679726,
+      "low": 1.1139744667746891,
+      "high": 1.177319587628866,
+      "previous": 1.6385,
+      "current": 1.4825
+    },
+    "expac/one/rss_kib": {
+      "rounds": 36,
+      "wins": 22,
+      "relative_speed": 1.0151322905399782,
+      "low": 0.9799713876967096,
+      "high": 1.0314285714285714,
+      "previous": 2746.0,
+      "current": 2756.0
+    },
+    "extra/expac-lib/ms": {
+      "rounds": 48,
+      "wins": 46,
+      "relative_speed": 1.38232132003898,
+      "low": 1.349672471131918,
+      "high": 1.4687268386545038,
+      "previous": 3.1962015,
+      "current": 2.274032
+    },
+    "extra/expac-lib/cpu_ms": {
+      "rounds": 48,
+      "wins": 46,
+      "relative_speed": 1.172359901109402,
+      "low": 1.1460030830213608,
+      "high": 1.200246901061352,
+      "previous": 5.2925,
+      "current": 4.411
+    },
+    "extra/expac-lib/rss_kib": {
+      "rounds": 48,
+      "wins": 28,
+      "relative_speed": 1.0062859037754435,
+      "low": 0.9890710382513661,
+      "high": 1.021067415730337,
+      "previous": 2890.0,
+      "current": 2856.0
+    },
+    "extra/expac-lib/out_bytes": {
+      "rounds": 48,
+      "wins": 0,
+      "relative_speed": 1.0,
+      "low": 1.0,
+      "high": 1.0,
+      "previous": 26809.0,
+      "current": 26809.0
+    },
+    "extra/expac-python-/ms": {
+      "rounds": 48,
+      "wins": 48,
+      "relative_speed": 1.4494719394176752,
+      "low": 1.3979418535970403,
+      "high": 1.4971215314288733,
+      "previous": 2.670721,
+      "current": 1.8209305
+    },
+    "extra/expac-python-/cpu_ms": {
+      "rounds": 48,
+      "wins": 43,
+      "relative_speed": 1.0932785986350595,
+      "low": 1.0668779714738512,
+      "high": 1.1311813186813187,
+      "previous": 3.447,
+      "current": 3.1275
+    },
+    "extra/expac-python-/rss_kib": {
+      "rounds": 48,
+      "wins": 14,
+      "relative_speed": 0.9882898501297865,
+      "low": 0.9647218453188603,
+      "high": 0.9945054945054945,
+      "previous": 2828.0,
+      "current": 2882.0
+    },
+    "extra/expac-python-/out_bytes": {
+      "rounds": 48,
+      "wins": 0,
+      "relative_speed": 1.0,
+      "low": 1.0,
+      "high": 1.0,
+      "previous": 5378.0,
+      "current": 5378.0
+    },
+    "extra/expac-zlib/ms": {
+      "rounds": 48,
+      "wins": 47,
+      "relative_speed": 1.1243352479711548,
+      "low": 1.106696795392493,
+      "high": 1.1374907024621244,
+      "previous": 1.521553,
+      "current": 1.352023
+    },
+    "extra/expac-zlib/cpu_ms": {
+      "rounds": 48,
+      "wins": 46,
+      "relative_speed": 1.1343014201428057,
+      "low": 1.1106132714377186,
+      "high": 1.15,
+      "previous": 1.4144999999999999,
+      "current": 1.2494999999999998
+    },
+    "extra/expac-zlib/rss_kib": {
+      "rounds": 48,
+      "wins": 29,
+      "relative_speed": 1.010815623145246,
+      "low": 0.9985632183908046,
+      "high": 1.0297872340425531,
+      "previous": 2780.0,
+      "current": 2740.0
+    },
+    "extra/expac-zlib/out_bytes": {
+      "rounds": 48,
+      "wins": 0,
+      "relative_speed": 1.0,
+      "low": 1.0,
+      "high": 1.0,
+      "previous": 115.0,
+      "current": 115.0
+    }
   }
 }
