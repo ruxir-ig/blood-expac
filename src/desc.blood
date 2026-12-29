@@ -23,19 +23,27 @@ pub fn parse_desc(data: [u8]) -> Package fails { BadRecord } {
     let size: Option<str> = .None
     let at: u64 = 0
     while at < data.len() {
-        let header = next_line(data, mut at)
-        if header == b"%NAME%" {
-            set_once(mut name, "%NAME%", next_line(data, mut at))?
-        } else if header == b"%VERSION%" {
-            set_once(mut version, "%VERSION%", next_line(data, mut at))?
-        } else if header == b"%SIZE%" {
-            set_once(mut size, "%SIZE%", next_line(data, mut at))?
-        } else {
-            // Another field: its values may look like headers, so skip to the blank line.
-            let line = header
-            while line.len() > 0 {
-                line = next_line(data, mut at)
+        let start = at
+        if may_be_wanted(data, at) {
+            let header = next_line(data, mut at)
+            if header == b"%NAME%" {
+                set_once(mut name, "%NAME%", next_line(data, mut at))?
+                continue
             }
+            if header == b"%VERSION%" {
+                set_once(mut version, "%VERSION%", next_line(data, mut at))?
+                continue
+            }
+            if header == b"%SIZE%" {
+                set_once(mut size, "%SIZE%", next_line(data, mut at))?
+                continue
+            }
+        }
+        // Another field: its values may look like headers, so skip to the blank line.
+        at = if data[start] == '\n' {
+            start + 1
+        } else {
+            std.num.min(std.bytes.find(data, start, data.len(), b"\n\n") + 2, data.len())
         }
     }
     let .Some(found_name) = name else { fail BadRecord { reason: "missing %NAME%" } }
@@ -45,6 +53,14 @@ pub fn parse_desc(data: [u8]) -> Package fails { BadRecord } {
         .None => 0,
     }
     Package { name: found_name, version: found_version, size: bytes }
+}
+
+/// Whether the line at `at` can be one of the three headers. Most lines fail this cheap test.
+@inline
+priv fn may_be_wanted(data: [u8], at: u64) -> bool {
+    if at + 1 >= data.len() || data[at] != '%' { return false }
+    let initial = data[at + 1]
+    initial == 'N' || initial == 'V' || initial == 'S'
 }
 
 /// The next line without its newline, moving `at` past it; empty at the end of `data`.

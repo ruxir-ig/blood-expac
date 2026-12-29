@@ -69,6 +69,33 @@ class CLI(unittest.TestCase):
         self.check_rows(rows[2:3], "--largest=1", "--db", self.db, "--prefix", "app")
         self.check_rows(rows[2:4], "--largest", "2", "--json", db, "--prefix=app")
 
+    def test_prefix_matches_the_name_not_the_directory(self):
+        self.record("foo", "1.0-1", 90)
+        self.record("foo-bar", "1.0-1", 5)
+        self.record("foo-baz", "2:1-1", 7)
+        db = f"--db={self.db}"
+        rows = [("foo-bar", "1.0-1", 5), ("foo-baz", "2:1-1", 7)]
+        for output in ((), ("--json",)):
+            self.check_rows(rows, db, "--prefix=foo-", *output)
+            self.check_rows(rows[1:], db, "--prefix=foo-", "--largest=1", *output)
+            self.check_rows(rows[::-1], db, "--prefix=foo-", "--largest=9", *output)
+            self.check_rows([], db, "--prefix=foo-1.0", *output)
+
+    def test_many_records_keep_their_order(self):
+        # Enough records for several readers. Names share long beginnings and sizes repeat.
+        rows = [(f"package-{'x' * (i % 5)}{i}", f"{i % 3}-1", i % 7) for i in range(300)]
+        for row in rows:
+            self.record(*row)
+        broken = [f"package-{i:03}-broken" for i in range(0, 300, 7)]
+        for directory in reversed(broken):
+            (self.db / directory).mkdir()
+        db = f"--db={self.db}"
+        for args, expected in ([], sorted(rows)), (["--largest=100"], largest(rows, 100)):
+            result = self.invoke(db, *args, status=1)
+            self.assertEqual(result.stdout.decode(), "".join(f"{n} {v} {s}\n" for n, v, s in expected))
+            self.assertEqual([line.split(b": ")[1] for line in result.stderr.splitlines()],
+                             [os.fsencode(self.db / d / "desc") for d in broken])
+
     def test_empty_and_non_directories(self):
         self.check_rows([], "--db", self.db)
         (self.db / "ALPM_DB_VERSION").write_bytes(b"9\n")
@@ -188,6 +215,11 @@ class CLI(unittest.TestCase):
         rows = [(n, v, int(s)) for n, v, s in (line.decode().split() for line in lines)]
         self.check_rows(rows, "--json")
         self.check_rows(largest(rows, 20), "--largest", "20")
+        for prefix in ("python-", "lib", "a"):
+            named = [row for row in rows if row[0].startswith(prefix)]
+            self.check_rows(named, "--prefix", prefix)
+            self.check_rows(named, "--prefix", prefix, "--json")
+            self.check_rows(largest(named, 5), "--prefix", prefix, "--largest", "5")
 
 
 if __name__ == "__main__":

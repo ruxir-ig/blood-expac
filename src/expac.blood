@@ -16,36 +16,46 @@ struct Args {
     db: str = "/var/lib/pacman/local",
 }
 
-/// What a scan of the database found: usable packages, and a line for each record that isn't.
+/// What a scan of the database found: usable packages, and the records that aren't.
 pub struct Scan {
     pub packages: Vec<Package>,
-    pub problems: Vec<str>,
+    pub problems: Vec<Problem>,
+}
+
+/// A record that can't be listed: its directory's name, and the line that says why.
+pub struct Problem {
+    pub dir: str,
+    pub message: str,
 }
 
 pub fn main() -> u8 {
-    provide { std.sys.Host } {
+    provide { std.sys.Host, std.os.Libc, Threads, std.tasks.PoolTasks } {
         cli.run_as<Args>("blood-expac", "") { args => run(args) }
     }
 }
 
-priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
+priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio, std.os.Libc, Threads, std.tasks.Tasks } {
     if args.largest is .Some(0) {
         return cli.report(cli.refuse("error: --largest needs a number of at least 1"))
     }
     try {
         let found = scan(args.db, args.prefix ?? "")?
         for problem in found.problems {
-            std.sys.Stdio.eprintln("blood-expac: $problem")
+            std.sys.Stdio.eprintln("blood-expac: ${problem.message}")
         }
         // Pacman's own --dbpath is one level up, so that is the likely mistake.
         let nested = std.path.join(args.db, "local")
         if found.packages.is_empty() && !found.problems.is_empty() && std.sys.Fs.exists(nested)? {
             std.sys.Stdio.eprintln("blood-expac: did you mean --db $nested?")
         }
-        arrange(mut found.packages, args.largest)
-        std.sys.Stdio.write_out(render(found.packages, args.json))?
+        let order = arrange(found.packages, args.largest)
+        std.sys.Stdio.write_out(render(found.packages, order, args.json))?
         if found.problems.is_empty() { 0 } else { 1 }
     } catch {
+        std.os.Errno { code } => {
+            std.sys.Stdio.eprintln("blood-expac: ${args.db}: ${std.sys.io_of(code, "").kind.message()}")
+            1
+        },
         std.sys.IoError { path, kind } => {
             std.sys.Stdio.eprintln("blood-expac: $path: ${kind.message()}")
             1
@@ -53,61 +63,152 @@ priv fn run(args: Args) -> u8 needs { std.sys.Fs, std.sys.Stdio } {
     }
 }
 
-/// Reads every record in `db` whose directory name starts with `prefix`. A package's directory is
-/// NAME-VERSION, so the others can't match and are never opened.
-pub fn scan(db: str, prefix: str) -> Scan needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Records a task reads at a time.
+priv const BATCH: u64 = 32
+/// Tasks reading records at once. More finish hardly sooner and spend more CPU time.
+priv const READERS: u64 = 4
+
+/// Linux's `CLONE_FILES` flag.
+priv const CLONE_FILES: i32 = 0x400
+
+shareable extern service Threads {
+    fn unshare(flags: i32) -> i32 = "unshare";
+}
+
+/// Reads the records in `db` of the packages whose name starts with `prefix`. A package's directory
+/// is NAME-VERSION, so one that doesn't start with `prefix` can't match and is never opened.
+/// Packages come in no set order.
+pub fn scan(db: str, prefix: str) -> Scan needs { std.os.Libc, Threads, std.tasks.Tasks } fails { std.os.Errno } {
     let found = Scan { packages: [], problems: [] }
-    let data = std.bytes.Bytes.new()
-    let listing = std.sys.Fs.list_lossless(db)?
+    let listing = std.os.list_dir_lossless(db)?
+    // ALPM_DB_VERSION sits next to the records.
+    listing.entries.retain { entry => !(entry.kind is .File) && entry.name.starts_with(prefix) }
+    let count = listing.entries.len()
+    let root = std.os.DirFd.open_dir(db)?
+    defer std.os.DirFd.close_quiet(move root)
+    let parts = std.tasks.for_n_bounded((count + BATCH - 1) / BATCH, READERS) { i =>
+        read_records(root.borrow_dir(), db, listing.entries[i * BATCH..std.num.min((i + 1) * BATCH, count)])
+    }
+    for part in move parts {
+        found.packages.append_move(move part.packages)
+        found.problems.append_move(move part.problems)
+    }
+    // The prefix `foo-` also fits the directory of `foo` itself, foo-1.0-1.
+    found.packages.retain { package => package.name.starts_with(prefix) }
+    found.problems.sort_by { a, b => a.dir.cmp(b.dir) }
+    let unnamed: Vec<Problem> = []
     for raw in listing.invalid {
         let dir = std.text.from_utf8_lossy(raw)
         if dir.starts_with(prefix) {
-            found.problems.push("${std.path.join(db, dir)}: directory name is not UTF-8")
+            unnamed.push(Problem { message: "${std.path.join(db, dir)}: directory name is not UTF-8", dir })
         }
     }
-    for entry in listing.entries {
-        // ALPM_DB_VERSION sits next to the records.
-        if entry.kind is .File || !entry.name.starts_with(prefix) { continue }
-        let path = std.path.join(std.path.join(db, entry.name), "desc")
-        data.clear()
+    unnamed.append_move(move found.problems)
+    Scan { packages: found.packages, problems: unnamed }
+}
+
+priv fn read_records(root: std.os.BorrowedDirFd, db: str, dirs: [std.sys.DirEntry]) -> Scan needs { std.os.Libc, Threads } {
+    // With its own descriptor table, a reader's opens and closes don't wait for the others'. Where
+    // that is refused, as in some containers, the shared table works too.
+    let _ = Threads.unshare(CLONE_FILES)
+    let found = Scan { packages: Vec.with_capacity(dirs.len()), problems: [] }
+    let path = std.bytes.Bytes.with_capacity(256)
+    let data = std.bytes.Bytes.with_capacity(16384)
+    for entry in dirs {
         try {
-            std.sys.Fs.read_into(path, mut data)?
-            let package = parse_desc(data)?
-            if entry.name != "${package.name}-${package.version}" {
-                fail BadRecord { reason: "directory name does not match ${package.name}-${package.version}" }
-            }
-            found.packages.push(move package)
+            found.packages.push(read_record(root, entry.name, mut path, mut data)?)
         } catch {
-            std.sys.IoError { kind, .. } => found.problems.push("$path: ${kind.message()}"),
-            BadRecord { reason } => found.problems.push("$path: $reason"),
+            std.os.Errno { code } => found.problems.push(problem(db, entry.name, std.sys.io_of(code, "").kind.message())),
+            BadRecord { reason } => found.problems.push(problem(db, entry.name, reason)),
         }
     }
     found
 }
 
-/// Sorts by name, or keeps the `largest` biggest packages, with ties in name order.
-pub fn arrange(mut packages: Vec<Package>, largest: Option<u64>) {
-    if largest is .Some(count) {
-        packages.sort_by { a, b => b.size.cmp(a.size).then(a.name.cmp(b.name)) }
-        packages.truncate(count)
-    } else {
-        packages.sort_by { a, b => a.name.cmp(b.name) }
-    }
+priv fn problem(db: str, dir: str, reason: str) -> Problem {
+    let file = std.path.join(std.path.join(db, dir), "desc")
+    Problem { dir: dir.clone(), message: "$file: $reason" }
 }
 
-pub fn render(packages: Vec<Package>, json: bool) -> std.bytes.Bytes {
-    let out = std.bytes.Bytes.new()
+/// Reads and checks the record in `dir`. `path` and `data` are scratch space.
+priv fn read_record(root: std.os.BorrowedDirFd, dir: str, mut path: std.bytes.Bytes, mut data: std.bytes.Bytes) -> Package
+    needs { std.os.Libc } fails { std.os.Errno, BadRecord }
+{
+    path.clear()
+    path.push_str(dir)
+    path.push_str("/desc\0")
+    data.clear()
+    read_file(root, path, mut data)?
+    let package = parse_desc(data)?
+    if !is_record_dir(dir, package) {
+        fail BadRecord { reason: "directory name does not match ${package.name}-${package.version}" }
+    }
+    package
+}
+
+/// Appends the file at `path`, which ends in a NUL, to `into`.
+priv fn read_file(root: std.os.BorrowedDirFd, path: std.bytes.Bytes, mut into: std.bytes.Bytes) needs { std.os.Libc } fails { std.os.Errno } {
+    let fd = root.open_file_at_in(path, 0, path.len() - 1)?
+    defer std.os.close(move fd)?
+    while into.read_from_fd(fd, 4096)? > 0 { }
+}
+
+/// Whether `dir` is NAME-VERSION.
+priv fn is_record_dir(dir: str, package: Package) -> bool {
+    let split = package.name.len()
+    dir.len() == split + 1 + package.version.len() && dir.byte(split) == '-'
+        && dir.starts_with(package.name) && dir.ends_with(package.version)
+}
+
+/// A package's place in the output: `key` settles most comparisons without reading its name.
+@derive(Copy)
+priv struct Rank { key: u64, at: u64 }
+
+/// The indices of `packages` by name, or of the `largest` biggest, with ties in name order.
+pub fn arrange(packages: [Package], largest: Option<u64>) -> Vec<u64> {
+    let ranks = [Rank {
+        key: if largest.is_some() { std.u64.MAX - packages[i].size } else { leading_bytes(packages[i].name) },
+        at: i,
+    } for i in 0..packages.len()]
+    ranks.sort_unstable_by { a, b =>
+        a.key.cmp(b.key).then_with() { by_name(packages[a.at], packages[b.at]) }
+    }
+    ranks.truncate(largest ?? ranks.len())
+    [rank.at for rank in ranks]
+}
+
+/// The first eight bytes of `name` as a number that sorts the same way.
+priv fn leading_bytes(name: str) -> u64 {
+    let bytes: [u8] = name
+    let key: u64 = 0
+    for i in 0..8 {
+        key = key << 8 | (if i < bytes.len() { bytes[i].to_u64() } else { 0 })
+    }
+    key
+}
+
+/// Name order; two versions of one name, which pacman never leaves, go in version order.
+priv fn by_name(a: Package, b: Package) -> std.Ordering {
+    a.name.cmp(b.name).then_with() { a.version.cmp(b.version) }
+}
+
+pub fn render(packages: [Package], order: [u64], json: bool) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(order.len() * 48 + 16)
     if json {
-        out.push_str(std.json.encode(packages))
-        out.push_byte('\n')
+        out.push_byte('[')
+        for i in 0..order.len() {
+            if i > 0 { out.push_byte(',') }
+            out.push_str(std.json.encode(packages[order[i]]))
+        }
+        out.push_str("]\n")
         return out
     }
-    for package in packages {
-        out.push_str(package.name)
+    for at in order {
+        out.push_str(packages[at].name)
         out.push_byte(' ')
-        out.push_str(package.version)
+        out.push_str(packages[at].version)
         out.push_byte(' ')
-        out.push_u64(package.size)
+        out.push_u64(packages[at].size)
         out.push_byte('\n')
     }
     out

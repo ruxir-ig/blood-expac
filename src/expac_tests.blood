@@ -47,10 +47,8 @@ test "sorts by name, or by size with ties in name order" {
     let packages = [Package { name: "b", version: "1-1", size: 5 },
         Package { name: "c", version: "1-1", size: 9 },
         Package { name: "a", version: "1-1", size: 5 }]
-    let largest: Vec<Package> = packages.to_vec()
-    arrange(mut largest, .Some(2))
-    assert render(largest, false).to_str()? == "c 1-1 9\na 1-1 5\n"
-    let all: Vec<Package> = packages.to_vec()
-    arrange(mut all, .None)
-    assert render(all, false).to_str()? == "a 1-1 5\nb 1-1 5\nc 1-1 9\n"
+    let largest = render(packages, arrange(packages, .Some(2)), false)
+    assert largest.to_str()? == "c 1-1 9\na 1-1 5\n"
+    let all = render(packages, arrange(packages, .None), false)
+    assert all.to_str()? == "a 1-1 5\nb 1-1 5\nc 1-1 9\n"
 }

@@ -1,5 +1,6 @@
 Package {
     name: "blood-expac"
     entry: "expac.main"
-    caps: [.Fs, .Env, .Stdio]
+    ffi: Ffi { symbols: ["unshare"] }
+    caps: [.Fs, .Env, .Stdio, .Scheduler]
 }
